@@ -62,11 +62,7 @@ def _edge_samples_projected(line_proj: LineString, step_m: float) -> List[Point]
 def compute_shade_for_edges(edges_gdf: gpd.GeoDataFrame, trees_gdf_wgs84: gpd.GeoDataFrame,
                            canopy_radius_m: float = DEFAULT_CANOPY_RADIUS_M,
                            sample_step_m: float = SAMPLE_STEP_M) -> gpd.GeoDataFrame:
-    """
-    Adds shade_frac and sun_min and time_min to edges_gdf.
-    Shade is computed by sampling points along edge and checking if they fall within
-    any tree canopy buffer.
-    """
+    """Add shade_frac, sun_min and time_min to each edge by sampling points against tree canopies."""
     to_proj, _ = _project_transformers()
 
     # Project edges + trees
@@ -145,19 +141,7 @@ def compute_shade_for_edges(edges_gdf: gpd.GeoDataFrame, trees_gdf_wgs84: gpd.Ge
     return out
 
 def mrt_celsius(shade_frac: float, cond: Conditions) -> float:
-    """Simplified outdoor Mean Radiant Temperature (degC) for a pedestrian.
-
-    Combines longwave from the surroundings (~air temperature) with absorbed
-    shortwave — the direct beam, the diffuse sky component, and ground-reflected
-    radiation — via the radiant flux balance
-    ``Tmrt = ((Rlong + Ssw) / (eps*sigma))**0.25``.
-
-    ``shade_frac`` attenuates the *entire* shortwave load, not just the beam: a
-    tree canopy or a building's shadow blocks the direct sun and most of the sky
-    view / reflected radiation. So in deep shade the shortwave term nearly
-    vanishes and MRT falls back toward air temperature, while in open sun it can
-    run 15-30 degC hotter — the contrast the router needs.
-    """
+    """Estimate mean radiant temperature (C) for a pedestrian. Shade cuts the solar part."""
     ta_k = cond.air_temp_c + 273.15
     s_global = cond.direct_rad + cond.diffuse_rad
     # Shortwave a fully sun-exposed pedestrian would absorb.
@@ -174,12 +158,7 @@ def mrt_celsius(shade_frac: float, cond: Conditions) -> float:
 
 @dataclass
 class EdgeSamples:
-    """Static per-edge geometry precomputed once (edges never move).
-
-    Holds every edge's projected sample points flattened into one array (plus a
-    map back to the owning edge), so per-hour scoring is a single vectorized
-    STRtree query instead of a per-edge, per-point Python loop.
-    """
+    """Sample points along every edge, precomputed once so hourly scoring is one STRtree query."""
     index: Any                 # edges_gdf index: (u, v, key) tuples
     time_min: np.ndarray       # walking minutes per edge
     all_pts: np.ndarray        # object array of projected shapely Points
@@ -189,12 +168,7 @@ class EdgeSamples:
 
 def precompute_edge_samples(edges_gdf: gpd.GeoDataFrame,
                             sample_step_m: float = SAMPLE_STEP_M) -> EdgeSamples:
-    """Project edges to meters and pre-sample points along each (startup, once).
-
-    float32 throughout: routing weights don't need float64 precision, and this
-    array is held for the app's whole lifetime, so halving it matters on
-    Render's 512MB tier.
-    """
+    """Project edges to meters and sample points along each one. Runs once at startup."""
     proj = edges_gdf.to_crs(PROJECT_CRS)
     lengths = edges_gdf["length"].to_numpy(dtype=np.float32)
     time_min = (lengths / np.float32(WALK_SPEED_MPS) / np.float32(60.0)).astype(np.float32)
@@ -223,14 +197,7 @@ def precompute_edge_samples(edges_gdf: gpd.GeoDataFrame,
 
 
 def score_edges_from_samples(es: EdgeSamples, shade: ShadeGeometry, cond: Conditions) -> pd.DataFrame:
-    """Score every edge for one instant: shade fraction, MRT, and heat penalty.
-
-    Vectorized end-to-end — one STRtree query over all sample points, a bincount
-    to get per-edge shade fraction, then numpy MRT/penalty math. Kept in float32:
-    this DataFrame is discarded immediately after its values are written into the
-    graph (see attach_edge_weights_timeaware), but it still peaks at ~5 float
-    columns x ~42k edges while it's alive, so halving it caps that peak.
-    """
+    """Score every edge for one time slot: shade fraction, MRT and heat penalty."""
     n_edges = len(es.index)
     f32 = np.float32
 
@@ -278,12 +245,7 @@ def score_edges_from_samples(es: EdgeSamples, shade: ShadeGeometry, cond: Condit
 def attach_edge_weights_timeaware(
     G: nx.MultiDiGraph, edges_scored: pd.DataFrame, alpha: float, beta: float
 ) -> nx.MultiDiGraph:
-    """Write time-aware attributes + routing weights onto the graph.
-
-    ``w_fast`` minimizes walking time; ``w_heat`` trades time against the
-    MRT-driven ``heat_penalty_min`` via alpha/beta. Iterates over numpy columns
-    (not ``iterrows``) so it stays fast across ~42k edges.
-    """
+    """Write the hour's edge attributes and w_fast / w_heat routing weights onto the graph."""
     tm = edges_scored["time_min"].to_numpy()
     sf = edges_scored["shade_frac"].to_numpy()
     sm = edges_scored["sun_min"].to_numpy()
@@ -363,7 +325,7 @@ def route_geojson_and_metrics(G: nx.MultiDiGraph, route: List[int]) -> Tuple[Dic
 
 def route_via_node(G: nx.MultiDiGraph, start_lat: float, start_lon: float,
                    end_lat: float, end_lon: float, via_node: int, weight: str) -> List[int]:
-    """Shortest path from start to end that is forced through ``via_node``."""
+    """Shortest path from start to end that goes through via_node."""
     s = ox.distance.nearest_nodes(G, X=start_lon, Y=start_lat)
     t = ox.distance.nearest_nodes(G, X=end_lon, Y=end_lat)
     leg1 = nx.shortest_path(G, s, via_node, weight=weight)
@@ -380,13 +342,7 @@ def best_cooling_via(
     direct_cost: float,
     max_detour_ratio: float,
 ) -> Tuple[int | None, float]:
-    """Pick the cooling-stop node that adds the least heat-aware detour.
-
-    Uses two single-source Dijkstra sweeps (from start, and to end on the
-    reversed graph) so every candidate is evaluated in O(1) instead of routing
-    to each one individually. Returns (node, total_cost) or (None, inf) if no
-    candidate stays within ``max_detour_ratio`` of the direct route.
-    """
+    """Find the cooling stop that adds the smallest detour, using two Dijkstra runs (from start and to end)."""
     s = ox.distance.nearest_nodes(G, X=start_lon, Y=start_lat)
     t = ox.distance.nearest_nodes(G, X=end_lon, Y=end_lat)
 

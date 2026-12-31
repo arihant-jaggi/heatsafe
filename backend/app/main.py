@@ -69,12 +69,7 @@ class RouteRequest(BaseModel):
 
 
 def _load_buildings() -> gpd.GeoDataFrame:
-    """Building footprints (with height tags), loaded from the committed file.
-
-    Never fetched at runtime: Render blocks outbound connections during the
-    startup sequence, so the graph/buildings must already be on disk (generated
-    locally via ``scripts/preprocess.py`` and committed to the repo).
-    """
+    """Load building footprints and heights from the preprocessed file (no fetching at runtime)."""
     if not BUILDINGS_PATH.exists():
         raise RuntimeError(
             f"Missing {BUILDINGS_PATH}. Run `python scripts/preprocess.py` locally "
@@ -84,10 +79,7 @@ def _load_buildings() -> gpd.GeoDataFrame:
 
 
 def _load_cooling_pois() -> gpd.GeoDataFrame:
-    """Cooling-station POIs (pharmacies, libraries, malls, …), from the committed file.
-
-    Never fetched at runtime — same reasoning and pattern as ``_load_buildings``.
-    """
+    """Load cooling stops (pharmacies, libraries, malls) from the preprocessed file."""
     if not COOLING_POIS_PATH.exists():
         raise RuntimeError(
             f"Missing {COOLING_POIS_PATH}. Run `python scripts/preprocess.py` locally "
@@ -169,17 +161,7 @@ def _resolve_when(hour: Optional[int]) -> datetime:
 
 
 def _ensure_weights_for_hour(when: datetime, alpha: float, beta: float) -> Tuple[Conditions, Any]:
-    """Attach time-aware routing weights to the graph for this hour + alpha/beta.
-
-    Holds at most ONE hour's worth of scored data at a time — never a cache of
-    all 24 hours. The per-edge scored DataFrame and shade STRtree are local to
-    this function and discarded (gc.collect()) immediately after their values
-    are written into the graph's edge attributes; only the tiny Conditions/
-    SolarInfo dataclasses are kept in STATE, to answer /conditions cheaply.
-
-    If the graph already has weights for this exact (hour, alpha, beta), skip
-    recomputation and reuse what's already attached.
-    """
+    """Score edges for this hour and write the routing weights onto the graph. Skips if already done."""
     key = (when.strftime("%Y-%m-%d"), when.hour, round(alpha, 3), round(beta, 3))
     if STATE.get("scored_key") == key:
         return STATE["cond"], STATE["solar"]
@@ -275,12 +257,7 @@ def geocode(q: str):
 
 
 def _clean(v: Any) -> Optional[str]:
-    """Return a non-empty string, or None for NaN / None / blank cells.
-
-    OSM feature columns are sparse, so a missing tag comes back as float NaN.
-    ``NaN or x`` keeps the NaN (it's truthy), which is how blank labels leaked
-    through before — hence this explicit guard.
-    """
+    """Return a clean string, or None for NaN, None or blank values."""
     if v is None:
         return None
     if isinstance(v, float) and math.isnan(v):
@@ -290,21 +267,12 @@ def _clean(v: Any) -> Optional[str]:
 
 
 def _cooling_gdf() -> gpd.GeoDataFrame:
-    """Air-conditioned cooling stops (+ shady parks) inside the neighborhood.
-
-    Pre-loaded from disk at startup (see ``_load_cooling_pois``) — never
-    fetched here.
-    """
+    """Cooling stops (AC places and shady parks) inside the neighborhood."""
     return STATE["cooling_gdf"]
 
 
 def _cooling_nodes() -> List[Dict[str, Any]]:
-    """Cooling stops snapped to graph nodes: [{node, name, lat, lon}, ...].
-
-    Snaps all POIs in a single vectorized nearest_nodes call — snapping them one
-    at a time rebuilt the graph's KD-tree per POI (tens of seconds on the full
-    island).
-    """
+    """Snap all cooling stops to their nearest graph nodes in one call."""
     if "cooling_nodes" in STATE:
         return STATE["cooling_nodes"]
     gdf = _cooling_gdf()
@@ -397,11 +365,7 @@ def _conditions_block(when: datetime, cond: Conditions, solar) -> Dict[str, Any]
 
 @app.get("/conditions")
 def conditions_now(hour: Optional[int] = None):
-    """Heat context (index, peak MRT, sun) for the area — no route required.
-
-    Backs the always-on conditions alert so users see the heat picture before
-    computing anything. Cheap: one weather lookup + a sun-position calc.
-    """
+    """Current heat index, peak MRT and sun info for the area, no route needed."""
     when = _resolve_when(hour)
     cond = get_conditions(when, STATE["lat"], STATE["lon"])
     solar = sun_position(when, STATE["lat"], STATE["lon"])

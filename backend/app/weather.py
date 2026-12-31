@@ -52,11 +52,7 @@ def f_to_c(f: float) -> float:
 
 
 def heat_index_f(temp_f: float, rh: float) -> float:
-    """NWS Rothfusz heat index (apparent temperature) in degrees Fahrenheit.
-
-    Uses the simple Steadman regression below 80 F and the full Rothfusz
-    regression (with the low-RH and high-RH adjustments) at/above it.
-    """
+    """NWS heat index (F): Steadman formula below 80 F, full Rothfusz regression above."""
     # Steadman simple form; also the value we average with for the low band.
     simple = 0.5 * (temp_f + 61.0 + (temp_f - 68.0) * 1.2 + rh * 0.094)
     if (simple + temp_f) / 2.0 < 80.0:
@@ -122,11 +118,7 @@ def _fetch_hourly(lat: float, lon: float, date_str: str) -> Optional[dict]:
 
 
 def get_conditions(when_local: datetime, lat: float, lon: float) -> Conditions:
-    """Return weather + heat metrics for the hour of ``when_local`` at (lat, lon).
-
-    ``when_local`` should be a timezone-aware local datetime. Falls back to hot,
-    humid Miami defaults if the network call fails, so routing always works.
-    """
+    """Weather and heat metrics for the hour at (lat, lon). Falls back to Miami defaults if the API fails."""
     date_str = when_local.strftime("%Y-%m-%d")
     hourly = _fetch_hourly(lat, lon, date_str)
     if not hourly:

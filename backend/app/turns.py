@@ -10,12 +10,7 @@ MIN_STEP_M = 10.0
 
 
 def _clean_str(v: Any) -> Optional[str]:
-    """First usable string from an OSM value, or None. NaN/blank/'nan' -> None.
-
-    OSM columns are sparse (missing => float NaN) and multi-valued tags come
-    back as lists, so a plain ``row.get`` can yield NaN or a list — which is how
-    'nan' leaked into directions.
-    """
+    """Return the first usable string from an OSM value, or None for NaN, blank or 'nan'."""
     if v is None:
         return None
     if isinstance(v, list):
@@ -33,11 +28,7 @@ def _clean_str(v: Any) -> Optional[str]:
 
 
 def _edge_label(row) -> str:
-    """Human street label with a robust fallback chain (never 'nan').
-
-    name -> ref (road number) -> highway type (e.g. "residential street")
-    -> "unnamed street".
-    """
+    """Street name for directions: name, then ref, then road type, then 'unnamed street'."""
     name = _clean_str(row.get("name"))
     if name:
         return name
@@ -83,7 +74,7 @@ def _instruction(verb: str, road: str) -> str:
 
 
 def _merge_short_steps(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Fold sub-``MIN_STEP_M`` steps into the preceding step's distance."""
+    """Merge steps shorter than MIN_STEP_M into the previous step."""
     merged: List[Dict[str, Any]] = []
     for s in steps:
         if merged and s["distance_m"] < MIN_STEP_M:

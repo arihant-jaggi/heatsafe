@@ -65,10 +65,7 @@ class ShadeInputs:
 
 
 def sun_position(when_local: datetime, lat: float, lon: float) -> SolarInfo:
-    """Solar altitude/azimuth (degrees) for a timezone-aware local datetime.
-
-    pysolar wants UTC; azimuth is degrees clockwise from north (N=0, E=90).
-    """
+    """Sun altitude and azimuth (degrees) for a local datetime."""
     when_utc = when_local.astimezone(timezone.utc)
     alt = solar.get_altitude(lat, lon, when_utc)
     az = solar.get_azimuth(lat, lon, when_utc)
@@ -91,11 +88,7 @@ def _shadow_vector(height_m: float, sun: SolarInfo) -> tuple[float, float]:
 
 
 def _translate_many(geoms: np.ndarray, dx: np.ndarray, dy: np.ndarray) -> np.ndarray:
-    """Vectorized per-geometry translation by (dx_i, dy_i) — no Python geom loop.
-
-    Copies the geometries (identity transform) so the originals are untouched,
-    then shifts every vertex by its geometry's offset in one numpy operation.
-    """
+    """Shift each geometry by its own (dx, dy) in one numpy operation."""
     copies = shapely.transform(geoms, lambda a: a)  # deep copies
     coords = shapely.get_coordinates(copies)
     ncoords = shapely.get_num_coordinates(copies)
@@ -125,11 +118,7 @@ def prepare_shade_inputs(
     buildings_wgs84: Optional[gpd.GeoDataFrame],
     trees_wgs84: Optional[gpd.GeoDataFrame],
 ) -> ShadeInputs:
-    """Project buildings + tree canopies to meters once (buildings never move).
-
-    Called at startup; the per-hour :func:`build_shade_index` then only casts and
-    indexes shadows, avoiding a fresh reprojection of ~14k geometries per request.
-    """
+    """Project buildings and tree canopies to meters once at startup."""
     bgeoms: List = []
     bheights: List[float] = []
     if buildings_wgs84 is not None and len(buildings_wgs84) > 0:
@@ -157,13 +146,7 @@ def prepare_shade_inputs(
 
 
 def build_shade_index(inp: ShadeInputs, when_local: datetime, lat: float, lon: float) -> ShadeGeometry:
-    """Cast time-of-day shadows and index them for fast point-in-shade lookups.
-
-    Building shadows are a convex-hull sweep of each footprint and its
-    sun-projected copy (vectorized). Tree canopies always shade the ground
-    beneath them, plus a short cast shadow when the sun is up. At night buildings
-    cast nothing and MRT collapses toward air temperature.
-    """
+    """Cast building and tree shadows for this sun position and put them in an STRtree."""
     sun = sun_position(when_local, lat, lon)
     parts: List = []
 
