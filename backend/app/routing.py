@@ -211,9 +211,6 @@ def score_edges_from_samples(es: EdgeSamples, shade: ShadeGeometry, cond: Condit
         shaded = np.bincount(es.pt_edge_idx, weights=shaded_mask.astype(f32), minlength=n_edges)
         frac = np.where(es.sample_count > 0, shaded / np.maximum(es.sample_count, 1), 0.0).astype(f32)
 
-    # Vectorized MRT (see mrt_celsius for the model); shade attenuates shortwave.
-    # cond.* are plain Python floats (scalars), so casting them to float32 keeps
-    # every array operation below in float32 rather than upcasting to float64.
     air_temp_c = f32(cond.air_temp_c)
     direct_rad = f32(cond.direct_rad)
     diffuse_rad = f32(cond.diffuse_rad)
